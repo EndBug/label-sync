@@ -30,6 +30,10 @@ inputs:
     description: Whether to only display the changes, without making them (useful if you're worried you're going to mess up)
     required: false
     default: 'false'
+  allow-missing-files:
+    description: Whether to treat missing config files as empty instead of failing
+    required: false
+    default: 'false'
 
 branding:
   icon: tag
