@@ -229,7 +229,7 @@ async function readRemoteConfigFile(fileURL: string): Promise<LabelInfo[]> {
 
   let data: unknown;
   try {
-    const response = await axios.get(fileURL, {headers});
+    const response = await axios.get(fileURL, {headers, responseType: 'text'});
     data = response.data;
   } catch (e) {
     if (allowMissing && axios.isAxiosError(e) && e.response?.status === 404) {
