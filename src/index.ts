@@ -127,8 +127,9 @@ function throwConfigError(value: LabelInfo[]) {
   });
 }
 
-function readConfigFile(filePath: string) {
+function readConfigFile(filePath: string): LabelInfo[] {
   startGroup('Reading config file...');
+  const allowMissing = getInput('allow-missing-files') === 'true';
   let file: string;
 
   try {
@@ -138,11 +139,19 @@ function readConfigFile(filePath: string) {
     const resolvedPath = path.resolve(filePath);
     core.debug(`Resolved path: ${resolvedPath}`);
 
+    if (!fs.existsSync(resolvedPath) && allowMissing) {
+      log.warning(
+        `Config file "${filePath}" not found; treating as empty because allow-missing-files is enabled.`
+      );
+      endGroup();
+      return [];
+    }
+
     file = fs.readFileSync(resolvedPath, {encoding: 'utf-8'});
     core.debug(`fs ok: type ${typeof file}`);
     core.debug(file);
 
-    if (!file || typeof file !== 'string') throw null;
+    if (typeof file !== 'string') throw null;
   } catch (e) {
     core.debug(`Actual error: ${e}`);
     throw "Can't access config file.";
@@ -160,19 +169,33 @@ function parseConfigFile(
   fileExtension: string,
   unparsedConfig: string
 ): LabelInfo[] {
+  if (!['.yaml', '.yml', '.json'].includes(fileExtension)) {
+    throw `Invalid file extension: ${fileExtension}`;
+  }
+
+  if (unparsedConfig.trim() === '') {
+    log.info('Config file is empty; treating as [].');
+    return [];
+  }
+
   let parsed: LabelInfo[];
 
   if (['.yaml', '.yml'].includes(fileExtension)) {
     // Parse YAML file
     log.info('Parsing YAML file...');
-    parsed = yaml.load(unparsedConfig) as LabelInfo[];
+    const loaded = yaml.load(unparsedConfig);
+    if (loaded === null || loaded === undefined) {
+      log.info('YAML config file has no entries; treating as [].');
+      return [];
+    }
+    parsed = loaded as LabelInfo[];
     try {
       throwConfigError(parsed);
     } catch (e) {
       log.error(JSON.stringify(parsed, null, 2), false);
       throw 'Parsed YAML file is invalid:\n' + e;
     }
-  } else if (fileExtension === '.json') {
+  } else {
     // Try to parse JSON file
     log.info('Parsing JSON file...');
     try {
@@ -187,8 +210,6 @@ function parseConfigFile(
       log.error(JSON.stringify(parsed, null, 2), false);
       throw 'Parsed JSON file is invalid:\n' + e;
     }
-  } else {
-    throw `Invalid file extension: ${fileExtension}`;
   }
 
   return parsed;
@@ -196,6 +217,7 @@ function parseConfigFile(
 
 async function readRemoteConfigFile(fileURL: string): Promise<LabelInfo[]> {
   startGroup('Reading remote config file...');
+  const allowMissing = getInput('allow-missing-files') === 'true';
   const token = getInput('request-token');
 
   const headers = token
@@ -205,8 +227,22 @@ async function readRemoteConfigFile(fileURL: string): Promise<LabelInfo[]> {
     : undefined;
   log.info(`Using following URL: ${fileURL}`);
 
-  const {data} = await axios.get(fileURL, {headers});
-  if (!data || typeof data !== 'string')
+  let data: unknown;
+  try {
+    const response = await axios.get(fileURL, {headers, responseType: 'text'});
+    data = response.data;
+  } catch (e) {
+    if (allowMissing && axios.isAxiosError(e) && e.response?.status === 404) {
+      log.warning(
+        `Remote config file "${fileURL}" returned 404; treating as empty because allow-missing-files is enabled.`
+      );
+      endGroup();
+      return [];
+    }
+    throw e;
+  }
+
+  if (typeof data !== 'string')
     throw "Can't get remote config file from GitHub API";
 
   log.success('Remote file config fetched correctly.');
